@@ -1,0 +1,110 @@
+package edu.sustech.cs307.physicalOperator;
+
+import edu.sustech.cs307.exception.DBException;
+import edu.sustech.cs307.exception.ExceptionTypes;
+import edu.sustech.cs307.meta.ColumnMeta;
+import edu.sustech.cs307.tuple.ProjectTuple;
+import edu.sustech.cs307.tuple.Tuple;
+import edu.sustech.cs307.meta.TabCol;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class ProjectOperator implements PhysicalOperator {
+    private PhysicalOperator child;
+    private List<TabCol> outputSchema; // Use bounded wildcard
+    private Tuple currentTuple;
+
+    public ProjectOperator(PhysicalOperator child, List<TabCol> outputSchema) throws DBException { // Use bounded wildcard
+        this.child = child;
+        this.outputSchema = resolveOutputSchema(outputSchema);
+    }
+
+    private List<TabCol> resolveOutputSchema(List<TabCol> requestedSchema) throws DBException {
+        ArrayList<ColumnMeta> childSchema = child.outputSchema();
+        if (requestedSchema.size() == 1
+                && "*".equals(requestedSchema.get(0).getTableName())
+                && "*".equals(requestedSchema.get(0).getColumnName())) {
+            List<TabCol> resolved = new ArrayList<>();
+            for (ColumnMeta col : childSchema) {
+                resolved.add(new TabCol(col.tableName, col.name));
+            }
+            return resolved;
+        }
+
+        List<TabCol> resolved = new ArrayList<>();
+        for (TabCol requested : requestedSchema) {
+            ColumnMeta match = null;
+            for (ColumnMeta col : childSchema) {
+                boolean columnMatches = col.name.equalsIgnoreCase(requested.getColumnName());
+                boolean tableMatches = requested.getTableName() == null || requested.getTableName().isEmpty()
+                        || col.tableName.equalsIgnoreCase(requested.getTableName());
+                if (columnMatches && tableMatches) {
+                    if (match != null) {
+                        throw new DBException(ExceptionTypes.InvalidSQL(
+                                "SELECT", "Ambiguous column: " + requested.getColumnName()));
+                    }
+                    match = col;
+                }
+            }
+            if (match == null) {
+                throw new DBException(ExceptionTypes.ColumnDoesNotExist(requested.getColumnName()));
+            }
+            resolved.add(new TabCol(match.tableName, match.name));
+        }
+        return resolved;
+    }
+
+    @Override
+    public boolean hasNext() throws DBException {
+        return child.hasNext();
+    }
+
+    @Override
+    public void Begin() throws DBException {
+        child.Begin();
+    }
+
+    @Override
+    public void Next() throws DBException {
+        if (hasNext()) {
+            child.Next();
+            Tuple inputTuple = child.Current();
+            if (inputTuple != null) {
+
+                currentTuple = new ProjectTuple(inputTuple, outputSchema); // Create ProjectTuple
+            } else {
+                currentTuple = null;
+            }
+        } else {
+            currentTuple = null;
+        }
+    }
+
+    @Override
+    public Tuple Current() {
+        return currentTuple;
+    }
+
+    @Override
+    public void Close() {
+        child.Close();
+        currentTuple = null;
+    }
+
+    @Override
+    public ArrayList<ColumnMeta> outputSchema() {
+        ArrayList<ColumnMeta> childSchema = child.outputSchema();
+        ArrayList<ColumnMeta> projected = new ArrayList<>();
+        for (TabCol tabCol : this.outputSchema) {
+            for (ColumnMeta col : childSchema) {
+                if (col.name.equalsIgnoreCase(tabCol.getColumnName())
+                        && col.tableName.equalsIgnoreCase(tabCol.getTableName())) {
+                    projected.add(col);
+                    break;
+                }
+            }
+        }
+        return projected;
+    }
+}
